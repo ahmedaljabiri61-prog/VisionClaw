@@ -1,0 +1,40 @@
+# Builds the VisionClaw Android app (debug APK) pointed at Ahmed's gateway.
+name: Build Android APK
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+  packages: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: samples/CameraAccessAndroid
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Write Secrets.kt
+        run: |
+          cat > app/src/main/java/com/meta/wearable/dat/externalsampleapps/cameraaccess/Secrets.kt <<'KT'
+          package com.meta.wearable.dat.externalsampleapps.cameraaccess
+
+          object Secrets {
+              const val gatewayBaseUrl = "https://ahmed-visionclaw-gateway.fly.dev"
+              const val gatewayToken = ""
+          }
+          KT
+      - name: Build
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleDebug --no-daemon
+      - uses: actions/upload-artifact@v4
+        with:
+          name: VisionClaw-apk
+          path: samples/CameraAccessAndroid/app/build/outputs/apk/debug/*.apk
