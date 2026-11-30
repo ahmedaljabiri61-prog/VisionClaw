@@ -1,0 +1,20 @@
+# Starts (or restarts) the voice agent and gateway machines on Fly.
+name: Start servers
+on:
+  workflow_dispatch:
+jobs:
+  start:
+    runs-on: ubuntu-latest
+    env:
+      FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
+    steps:
+      - uses: superfly/flyctl-actions/setup-flyctl@master
+      - name: Start machines
+        run: |
+          for app in ahmed-visionclaw-agent ahmed-visionclaw-gateway; do
+            for id in $(flyctl machines list -a "$app" -q); do
+              flyctl machine start "$id" -a "$app" || true
+            done
+          done
+          sleep 45
+          flyctl logs -a ahmed-visionclaw-agent --no-tail | tail -40
