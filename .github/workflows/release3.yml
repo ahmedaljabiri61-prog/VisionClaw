@@ -1,0 +1,76 @@
+# Builds the VisionClaw Android app (debug APK) pointed at Ahmed's gateway.
+name: Build and publish APK (glasses audio fix v2)
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+  packages: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: samples/CameraAccessAndroid
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Write Secrets.kt
+        run: |
+          cat > app/src/main/java/com/meta/wearable/dat/externalsampleapps/cameraaccess/Secrets.kt <<'KT'
+          package com.meta.wearable.dat.externalsampleapps.cameraaccess
+
+          object Secrets {
+              const val gatewayBaseUrl = "https://ahmed-visionclaw-gateway.fly.dev"
+              const val gatewayToken = ""
+          }
+          KT
+      - name: Glasses audio fix (phone mic + media output in glasses mode)
+        run: |
+          python3 - <<'PY'
+          p = "app/src/main/java/com/meta/wearable/dat/externalsampleapps/cameraaccess/livekit/LiveKitSessionViewModel.kt"
+          s = open(p).read()
+          old = "val room: Room = LiveKit.create(application).apply {"
+          new = ("val room: Room = LiveKit.create(\n"
+                 "        application,\n"
+                 "        overrides = if (SettingsManager.captureSource == CaptureSource.GLASSES) {\n"
+                 "            io.livekit.android.LiveKitOverrides(\n"
+                 "                audioOptions = io.livekit.android.AudioOptions(\n"
+                 "                    audioHandler = io.livekit.android.audio.AudioSwitchHandler(application).apply {\n"
+                 "                        preferredDeviceList = listOf(\n"
+                 "                            com.twilio.audioswitch.AudioDevice.WiredHeadset::class.java,\n"
+                 "                            com.twilio.audioswitch.AudioDevice.Speakerphone::class.java,\n"
+                 "                            com.twilio.audioswitch.AudioDevice.Earpiece::class.java,\n"
+                 "                            com.twilio.audioswitch.AudioDevice.BluetoothHeadset::class.java,\n"
+                 "                        )\n"
+                 "                    },\n"
+                 "                ),\n"
+                 "            )\n"
+                 "        } else {\n"
+                 "            io.livekit.android.LiveKitOverrides()\n"
+                 "        },\n"
+                 "    ).apply {")
+          assert old in s, "anchor not found"
+          open(p, "w").write(s.replace(old, new))
+          print("patched")
+          PY
+      - name: Build
+        env:
+          GITHUB_TOKEN: ${{ secrets.DAT_TOKEN }}
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleDebug --no-daemon
+      - uses: actions/upload-artifact@v4
+        with:
+          name: VisionClaw-apk
+          path: samples/CameraAccessAndroid/app/build/outputs/apk/debug/*.apk
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp app/build/outputs/apk/debug/*.apk VisionClaw.apk
+          gh release delete latest -y --cleanup-tag -R "$GITHUB_REPOSITORY" || true
+          gh release create latest VisionClaw.apk -R "$GITHUB_REPOSITORY" -t "VisionClaw APK" -n "Latest build"
