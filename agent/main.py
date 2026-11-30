@@ -956,6 +956,7 @@ def build_llm(engine: str):
     return google.beta.realtime.RealtimeModel(
         model=os.environ.get("GEMINI_MODEL", "gemini-2.5-flash-native-audio-preview-12-2025"),
         voice=os.environ.get("GEMINI_VOICE", "Puck"),
+        api_version=os.environ.get("GEMINI_API_VERSION", "v1beta"),
         # Off unless asked: these feed the lk.transcription text streams that
         # drive the clients' live captions.
         input_audio_transcription=genai_types.AudioTranscriptionConfig(),
