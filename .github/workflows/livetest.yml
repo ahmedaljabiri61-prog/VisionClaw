@@ -1,0 +1,40 @@
+# Diagnoses Gemini Live connectivity for this key (prints status only).
+name: Test Gemini Live
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: pip install -q -r agent/requirements.txt && pip list 2>/dev/null | grep -i -E "google-genai|livekit"
+      - env:
+          GOOGLE_API_KEY: ${{ secrets.GOOGLE_API_KEY }}
+        run: |
+          cat > t.py <<'PY'
+          import asyncio, os
+          from google import genai
+          from google.genai import types
+          async def one(model, ver):
+              kw = {"api_key": os.environ["GOOGLE_API_KEY"]}
+              if ver: kw["http_options"] = types.HttpOptions(api_version=ver)
+              c = genai.Client(**kw)
+              try:
+                  async with c.aio.live.connect(model=model, config={"response_modalities": ["AUDIO"]}) as s:
+                      print("OK", model, ver)
+              except Exception as e:
+                  print("FAIL", model, ver, type(e).__name__, str(e)[:200])
+          async def main():
+              for m in ["gemini-3.8-live", "gemini-2.5-flash-native-audio-preview-12-2025", "gemini-3.1-flash-live-preview"]:
+                  for v in [None, "v1beta", "v1alpha"]:
+                      await one(m, v)
+          asyncio.run(main())
+          PY
+          python t.py
+          python - <<'PY'
+          import inspect
+          from livekit.plugins.google.beta import realtime
+          src = inspect.getsource(realtime.RealtimeModel.__init__)
+          import re
+          print([l.strip() for l in src.splitlines() if 'api_version' in l or 'vertex' in l.lower()][:15])
+          PY
