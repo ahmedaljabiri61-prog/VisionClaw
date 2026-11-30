@@ -1,0 +1,75 @@
+# Deploys the VisionClaw gateway + voice agent to Fly.io (Sydney).
+# Run it from the Actions tab -> "Deploy to Fly" -> Run workflow.
+# Needs these repository secrets (Settings -> Secrets and variables -> Actions):
+#   FLY_API_TOKEN, ANTHROPIC_API_KEY, GOOGLE_API_KEY,
+#   LIVEKIT_URL, LIVEKIT_API_KEY, LIVEKIT_API_SECRET, ACCESS_CODE
+name: Deploy to Fly (local build)
+
+on:
+  workflow_dispatch:
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    env:
+      FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
+      GW_APP: ahmed-visionclaw-gateway
+      AG_APP: ahmed-visionclaw-agent
+      REGION: syd
+    steps:
+      - uses: actions/checkout@v4
+      - uses: superfly/flyctl-actions/setup-flyctl@master
+
+      - name: Check secrets are present
+        env:
+          A: ${{ secrets.ANTHROPIC_API_KEY }}
+          G: ${{ secrets.GOOGLE_API_KEY }}
+          LU: ${{ secrets.LIVEKIT_URL }}
+          LK: ${{ secrets.LIVEKIT_API_KEY }}
+          LS: ${{ secrets.LIVEKIT_API_SECRET }}
+          AC: ${{ secrets.ACCESS_CODE }}
+        run: |
+          missing=""
+          for v in FLY_API_TOKEN A G LU LK LS AC; do [ -z "${!v}" ] && missing="$missing $v"; done
+          if [ -n "$missing" ]; then echo "Missing secrets:$missing"; exit 1; fi
+
+      - name: Shared service token
+        run: |
+          echo "SVC=$(echo -n "${{ secrets.ACCESS_CODE }}${{ secrets.LIVEKIT_API_SECRET }}" | sha256sum | cut -c1-48)" >> "$GITHUB_ENV"
+          echo "STATE=$(echo -n "state${{ secrets.LIVEKIT_API_SECRET }}" | sha256sum | cut -c1-48)" >> "$GITHUB_ENV"
+
+      - name: Deploy gateway
+        working-directory: gateway
+        run: |
+          sed -i "s/^app = .*/app = '$GW_APP'/; s/^primary_region = .*/primary_region = '$REGION'/; s#^  PUBLIC_BASE_URL = .*#  PUBLIC_BASE_URL = 'https://$GW_APP.fly.dev'#; /WORKSPACE_MCP_URL/d" fly.toml
+          flyctl apps list --json | grep -q "\"$GW_APP\"" || flyctl apps create "$GW_APP"
+          flyctl volumes list -a "$GW_APP" | grep -q gateway_data || flyctl volumes create gateway_data --size 1 --region "$REGION" -a "$GW_APP" -y
+          flyctl secrets set --stage -a "$GW_APP" \
+            ANTHROPIC_API_KEY="${{ secrets.ANTHROPIC_API_KEY }}" \
+            GATEWAY_TOKENS="${{ secrets.ACCESS_CODE }}:ahmed" \
+            GATEWAY_SERVICE_TOKEN="$SVC" \
+            STATE_SECRET="$STATE" \
+            REGISTRATION_OPEN=false \
+            LIVEKIT_URL="${{ secrets.LIVEKIT_URL }}" \
+            LIVEKIT_API_KEY="${{ secrets.LIVEKIT_API_KEY }}" \
+            LIVEKIT_API_SECRET="${{ secrets.LIVEKIT_API_SECRET }}"
+          flyctl deploy --local-only -a "$GW_APP" --ha=false
+
+      - name: Deploy voice agent
+        working-directory: agent
+        run: |
+          sed -i "s/^app = .*/app = '$AG_APP'/; s/^primary_region = .*/primary_region = '$REGION'/" fly.toml
+          flyctl apps list --json | grep -q "\"$AG_APP\"" || flyctl apps create "$AG_APP"
+          flyctl secrets set --stage -a "$AG_APP" \
+            GOOGLE_API_KEY="${{ secrets.GOOGLE_API_KEY }}" \
+            LIVEKIT_URL="${{ secrets.LIVEKIT_URL }}" \
+            LIVEKIT_API_KEY="${{ secrets.LIVEKIT_API_KEY }}" \
+            LIVEKIT_API_SECRET="${{ secrets.LIVEKIT_API_SECRET }}" \
+            GATEWAY_URL="https://$GW_APP.fly.dev" \
+            GATEWAY_SERVICE_TOKEN="$SVC"
+          flyctl deploy --local-only -a "$AG_APP" --ha=false
+
+      - name: Health check
+        run: |
+          sleep 15
+          curl -fsS "https://$GW_APP.fly.dev/health" || curl -sS -o /dev/null -w "gateway HTTP %{http_code}\n" "https://$GW_APP.fly.dev/"
